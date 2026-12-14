@@ -5,7 +5,7 @@
 import { spawn } from 'node:child_process'
 import { createConnection } from 'node:net'
 import {
-  closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync,
+  appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync,
 } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -95,6 +95,50 @@ function errorLineFromLog() {
   return interesting.at(-1)?.trim().slice(0, 300) || null
 }
 
+// 数据检查与 start.bat 第 2 步同一个脚本：已下载且未变化的资产自动跳过，
+// 清单有新版本时先下载再开画廊。下载可能耗时数分钟，上限单独放宽。
+const DATA_FETCH_TIMEOUT_MS = (Number(process.env.OIP_DATA_FETCH_TIMEOUT) || 1800) * 1000
+
+function resolvePython() {
+  const venv = process.platform === 'win32'
+    ? resolve(REPO, '.venv', 'Scripts', 'python.exe')
+    : resolve(REPO, '.venv', 'bin', 'python')
+  for (const candidate of [process.env.OIP_PYTHON, venv]) {
+    if (candidate && existsSync(candidate)) return candidate
+  }
+  return null
+}
+
+// 返回数据是否就绪。失败不阻塞开画廊：照旧用本地旧数据启动，只在日志标红说明。
+async function refreshDataset(logFd) {
+  const python = resolvePython()
+  if (!python) {
+    appendFileSync(LOG_PATH, '[data] failed: python not found (.venv missing); skip data check\n', 'utf8')
+    return false
+  }
+  const child = spawn(python, [resolve(REPO, 'scripts', 'fetch_dataset.py')], {
+    cwd: REPO,
+    env: process.env,
+    windowsHide: true,
+    stdio: ['ignore', logFd, logFd],
+  })
+  const outcome = await new Promise((resolvePromise) => {
+    const timer = setTimeout(() => {
+      child.kill()
+      resolvePromise({ ok: false, reason: `timeout after ${Math.round(DATA_FETCH_TIMEOUT_MS / 1000)}s` })
+    }, DATA_FETCH_TIMEOUT_MS)
+    child.once('error', (error) => { clearTimeout(timer); resolvePromise({ ok: false, reason: error.message }) })
+    child.once('exit', (code) => {
+      clearTimeout(timer)
+      resolvePromise(code === 0 ? { ok: true } : { ok: false, reason: `exit code ${code}` })
+    })
+  })
+  if (!outcome.ok) {
+    appendFileSync(LOG_PATH, `[data] failed: ${outcome.reason}; start gallery with existing local data\n`, 'utf8')
+  }
+  return outcome.ok
+}
+
 async function waitUntilReady(child) {
   const deadline = Date.now() + READY_TIMEOUT_MS
   let exited = null
@@ -137,6 +181,8 @@ async function main() {
 
   rotateLog()
   const logFd = openSync(LOG_PATH, 'a')
+  writeState({ lastStart: { ok: null, at: new Date().toISOString(), message: '正在检查数据更新…' } })
+  const dataOk = await refreshDataset(logFd)
   writeFileSync(
     LOG_PATH,
     `\n===== ${new Date().toISOString()} 启动画廊（端口 ${PORT}）=====\n`,
@@ -183,7 +229,7 @@ async function main() {
   writeState({
     pid: child.pid ?? null,
     running: true,
-    lastStart: { ok: true, at: new Date().toISOString(), message: '启动完成' },
+    lastStart: { ok: true, at: new Date().toISOString(), message: dataOk ? '启动完成' : '启动完成（数据更新失败，沿用旧数据）' },
   })
   return { ok: true, pid: child.pid ?? null, url: URL }
 }

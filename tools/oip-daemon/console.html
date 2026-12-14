@@ -459,7 +459,7 @@ el('open').addEventListener('click', () => {
 });
 el('start').addEventListener('click', () => act('启动', () => api('/api/gallery/start', { method: 'POST' })));
 el('stop').addEventListener('click', () => act('停止', () => api('/api/gallery/stop', { method: 'POST' }), '停止画廊后，正在浏览的页面会打不开。确定停止吗？'));
-el('restart').addEventListener('click', () => act('重启', () => api('/api/gallery/restart', { method: 'POST' }), '重启会先停止再启动画廊，期间约 3–6 秒无法访问。继续吗？'));
+el('restart').addEventListener('click', () => act('重启', () => api('/api/gallery/restart', { method: 'POST' }), '重启会先停止再启动画廊，通常几秒无法访问；若数据有新版本会先下载完再开（进度见运行日志）。继续吗？'));
 
 el('autostart').addEventListener('change', async (event) => {
   const enabled = event.target.checked;

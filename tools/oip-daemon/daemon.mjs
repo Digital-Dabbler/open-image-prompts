@@ -190,12 +190,16 @@ async function galleryStatus() {
   }
 }
 
+// 启动现在先做数据检查：有新版本时要等下载完（默认上限 30 分钟），
+// 遥控器的等待上限必须覆盖「数据检查 + 启动等待」，否则会把下载拦腰切断。
+const START_TIMEOUT_MS = (Number(process.env.OIP_DATA_FETCH_TIMEOUT) || 1800) * 1000 + 120_000
+
 async function startGallery() {
   try {
     const { stdout } = await execFileAsync(process.execPath, [LAUNCHER], {
       cwd: REPO,
       windowsHide: true,
-      timeout: 120_000,
+      timeout: START_TIMEOUT_MS,
       maxBuffer: 1024 * 1024,
     })
     const line = stdout.trim().split(/\r?\n/).filter(Boolean).at(-1) || '{}'
